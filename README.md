@@ -2,7 +2,9 @@
 
 An interactive Python and Streamlit toolkit for exploring spike encoding, leaky integrate-and-fire (LIF) neuron dynamics, and fixed-point quantization.
 
-![Python](https://img.shields.io/badge/Python-3.11-blue)
+[![Live Demo](https://static.streamlit.io/badges/streamlit_badge_black_white.svg)](https://neuromorphic-kit.streamlit.app/)
+
+![Python](https://img.shields.io/badge/Python-3.11-blue.svg?style=flat)
 ![Streamlit](https://img.shields.io/badge/Streamlit-App-red)
 ![NumPy](https://img.shields.io/badge/NumPy-Computing-4DABCF)
 ![Plotly](https://img.shields.io/badge/Plotly-Visualization-3F4F75)
@@ -64,8 +66,9 @@ neuromorphic-kit/
 │   ├── test_lif.py
 │   └── test_quantizer.py
 ├── app.py               # Streamlit interface and session-state flow
-├── requirements.txt
+├── LICENSE
 ├── README.md
+├── requirements.txt
 └── .gitignore
 ```
 
@@ -74,7 +77,7 @@ neuromorphic-kit/
 ### Prerequisites
 
 - Conda
-- Python 3.11
+- Python 3.10+
 - Internet access for package installation
 
 ### 1. Create and activate the Conda environment
