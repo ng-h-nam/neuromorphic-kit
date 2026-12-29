@@ -48,17 +48,6 @@ The interface is organized into three linked Streamlit tabs. Results generated i
 - Configure symmetric quantization clipping range.
 - View voltage MSE, spike mismatch count, mismatch rate, memory savings ratio, and an overlaid voltage plot.
 
-## Demo / Screenshots
-
-<!-- Replace this placeholder with a GIF of the complete three-tab workflow. -->
-![Neuromorphic Kit demo](docs/images/demo.gif)
-
-<!-- Replace this placeholder with a screenshot of the spike raster plot. -->
-![Spike encoder](docs/images/spike-encoder.png)
-
-<!-- Replace this placeholder with a screenshot of the LIF and quantization comparison. -->
-![LIF and quantization](docs/images/lif-quantization.png)
-
 ## Project Structure
 
 ```text
