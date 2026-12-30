@@ -1,6 +1,6 @@
 # Neuromorphic Kit
 
-An interactive Python and Streamlit toolkit for exploring spike encoding, leaky integrate-and-fire (LIF) neuron dynamics, and fixed-point quantization.
+An interactive Python and Streamlit toolkit for exploring spike encoding, leaky integrate-and-fire (LIF) neuron dynamics, fixed-point quantization, and hardware cost estimates.
 
 [![Live Demo](https://static.streamlit.io/badges/streamlit_badge_black_white.svg)](https://neuromorphic-kit.streamlit.app/)
 
@@ -11,13 +11,14 @@ An interactive Python and Streamlit toolkit for exploring spike encoding, leaky 
 
 ## Overview
 
-Neuromorphic Kit implements a three-stage educational pipeline:
+Neuromorphic Kit provides a four-stage educational pipeline:
 
 1. **Spike Encoding** - Converts normalized continuous signals into binary spike trains using rate or latency coding.
 2. **LIF Neuron Simulation** - Aggregates the spike train into input current and simulates a discrete-time LIF neuron.
 3. **Fixed-Point Quantization** - Re-simulates the LIF neuron with quantized parameters and voltage updates, then compares it with the float32 baseline.
+4. **Hardware Cost Estimator** - Compares ANN MAC and SNN SOP/AC compute energy, weight and membrane memory, and raw binary versus Address-Event Representation (AER) bandwidth.
 
-The interface is organized into three linked Streamlit tabs. Results generated in Tab 1 are passed through `st.session_state` to Tab 2 and Tab 3.
+The interface is organized into four Streamlit tabs. Spike-train, LIF, and quantization results are shared through `st.session_state` where applicable. Hardware cost formulas in `core/hw_cost.py` are function skeletons and raise `NotImplementedError` until completed.
 
 ## Key Features
 
@@ -50,6 +51,13 @@ The interface is organized into three linked Streamlit tabs. Results generated i
 - Configure symmetric quantization clipping range.
 - View voltage MSE, spike mismatch count, mismatch rate, memory savings ratio, and an overlaid voltage plot.
 
+### 4. Hardware Cost Estimator
+
+- Compare ANN multiply-accumulate (MAC) and SNN accumulate (AC/SOP) counts and energy using configurable layer sizes, time steps, spike rate, and energy constants.
+- Compare float32 and quantized memory for weights and membrane potentials.
+- Compare raw binary spike-train size with an AER event stream, with manual shape and sparsity controls when no Tab 1 spike train is available.
+- The estimator functions are intentionally unimplemented skeletons; the tab displays a targeted warning for each function that still needs implementation.
+
 ## Project Structure
 
 ```text
@@ -57,6 +65,7 @@ neuromorphic-kit/
 ├── core/
 │   ├── __init__.py
 │   ├── encoder.py       # Signal generation and spike encoding
+│   ├── hw_cost.py       # Compute energy, memory, and AER estimators
 │   ├── lif.py           # Input aggregation and LIF simulation
 │   └── quantizer.py     # Fixed-point quantization and comparison
 ├── docs/
@@ -74,34 +83,16 @@ neuromorphic-kit/
 
 ## Getting Started
 
-### Prerequisites
-
-- Conda
-- Python 3.10+
-- Internet access for package installation
-
-### 1. Create and activate the Conda environment
+### Setup and run
 
 ```bash
 conda create -n neuro-kit python=3.11
 conda activate neuro-kit
-```
-
-### 2. Install dependencies
-
-From the project root:
-
-```bash
 pip install -r requirements.txt
-```
-
-### 3. Run the Streamlit application
-
-```bash
 streamlit run app.py
 ```
 
-Open the local URL printed by Streamlit in a browser. Use the tabs in order: generate a signal and spike train, run the LIF simulation, then compare it with quantized execution.
+Open the local URL printed by Streamlit. Tabs 1–3 generate and compare model data; Tab 4 accepts those results or manual inputs for hardware cost estimates.
 
 ## Running Tests
 

@@ -15,6 +15,11 @@ from core.lif import (
     compute_lif_stats,
     simulate_lif,
 )
+from core.hw_cost import (
+    estimate_aer_bandwidth,
+    estimate_compute_energy,
+    estimate_memory_footprint,
+)
 from core.quantizer import (
     compare_float_vs_quantized,
     simulate_lif_quantized,
@@ -29,7 +34,10 @@ st.set_page_config(
 )
 
 st.title("Neuromorphic Kit")
-st.caption("Spike Encoding -> LIF Neuron Simulation -> Fixed-Point Quantization")
+st.caption(
+    "Spike Encoding -> LIF Neuron Simulation -> Fixed-Point Quantization "
+    "-> Hardware Cost Estimation"
+)
 
 
 def init_session_state() -> None:
@@ -46,6 +54,7 @@ def init_session_state() -> None:
         },
         "v_float": None,
         "s_float": None,
+        "num_bits": 8,
     }
     for key, value in defaults.items():
         if key not in st.session_state:
@@ -124,11 +133,12 @@ def plot_lif_trace(
 # ---------------------------------------------------------------------------
 # Tabs Layout
 # ---------------------------------------------------------------------------
-tab_enc, tab_lif, tab_quant = st.tabs(
+tab_enc, tab_lif, tab_quant, tab_hw = st.tabs(
     [
         "1. Spike Encoder",
         "2. LIF Playground",
         "3. Quantization Simulator",
+        "4. Hardware Cost Estimator",
     ]
 )
 
@@ -282,6 +292,7 @@ with tab_quant:
 
     with col_ctrl:
         num_bits = st.select_slider("Bit-Width (N-bit)", options=[4, 6, 8, 16], value=8)
+        st.session_state["num_bits"] = num_bits
         rounding = st.radio("Rounding Mode", ["round", "truncate"])
         max_abs = st.slider("Clipping Range (+/- max_abs)", 1.0, 5.0, 2.0, 0.5)
 
@@ -355,3 +366,274 @@ with tab_quant:
 
             except NotImplementedError:
                 st.warning("Complete the TODOs in `core/quantizer.py` to run this tab.")
+
+
+# ===========================================================================
+# TAB 4: HARDWARE COST ESTIMATOR
+# ===========================================================================
+with tab_hw:
+    st.subheader("Hardware Cost Estimator")
+    spike_train = st.session_state["spike_train"]
+    s_float = st.session_state["s_float"]
+    lif_params = st.session_state["lif_params"]
+
+    if s_float is not None and len(s_float) > 0:
+        default_spike_rate = float(np.mean(s_float))
+        spike_rate_source = "Tab 2 output spike sparsity"
+    elif spike_train is not None and np.asarray(spike_train).size > 0:
+        default_spike_rate = float(np.mean(spike_train))
+        spike_rate_source = "Tab 1 spike-train sparsity"
+    else:
+        default_spike_rate = 0.1
+        spike_rate_source = "manual default"
+
+    st.caption(
+        "LIF context: "
+        f"beta={lif_params['beta']:.2f}, weight={lif_params['weight']:.2f}, "
+        f"threshold={lif_params['v_th']:.2f}, reset={lif_params['v_reset']:.2f}."
+    )
+
+    st.markdown("### A. Compute Energy")
+    energy_controls, energy_results = st.columns([1, 2])
+
+    with energy_controls:
+        layer_sizes_text = st.text_input(
+            "Layer sizes (comma-separated)",
+            value="128, 64, 10",
+        )
+        e_mac_pj = st.number_input(
+            "ANN MAC energy (pJ)",
+            min_value=0.0,
+            value=4.6,
+            step=0.1,
+        )
+        e_ac_pj = st.number_input(
+            "SNN AC energy (pJ)",
+            min_value=0.0,
+            value=0.9,
+            step=0.1,
+        )
+        default_steps = (
+            int(np.asarray(spike_train).shape[1])
+            if spike_train is not None and np.asarray(spike_train).ndim == 2
+            else 100
+        )
+        time_steps = st.number_input(
+            "Time steps (T)",
+            min_value=1,
+            max_value=10000,
+            value=min(max(default_steps, 1), 10000),
+            step=1,
+        )
+        spike_rate = st.slider(
+            "Spike rate",
+            min_value=0.0,
+            max_value=1.0,
+            value=min(max(default_spike_rate, 0.0), 1.0),
+            step=0.01,
+            help=f"Auto-populated from {spike_rate_source}; adjust as needed.",
+        )
+
+    try:
+        layer_sizes = [int(size.strip()) for size in layer_sizes_text.split(",")]
+        if not layer_sizes or any(size <= 0 for size in layer_sizes):
+            raise ValueError("Layer sizes must be positive integers.")
+    except ValueError as exc:
+        layer_sizes = []
+        st.warning(f"Enter comma-separated positive integer layer sizes: {exc}")
+
+    with energy_results:
+        if layer_sizes:
+            try:
+                energy = estimate_compute_energy(
+                    layer_sizes=layer_sizes,
+                    time_steps=int(time_steps),
+                    spike_rate=spike_rate,
+                    e_mac_pj=e_mac_pj,
+                    e_ac_pj=e_ac_pj,
+                )
+            except NotImplementedError:
+                st.warning(
+                    "`estimate_compute_energy` in `core/hw_cost.py` still needs "
+                    "to be completed."
+                )
+            else:
+                m1, m2, m3, m4 = st.columns(4)
+                m1.metric("ANN MACs", f"{energy['ann_macs']:.0f}")
+                m2.metric("SNN SOPs / ACs", f"{energy['snn_sops']:.0f}")
+                m3.metric("Energy Savings", f"{energy['energy_savings_ratio']:.2f}x")
+                m4.metric(
+                    "Break-Even Spike Rate",
+                    f"{energy['break_even_spike_rate']:.3f}",
+                )
+                st.plotly_chart(
+                    go.Figure(
+                        data=[
+                            go.Bar(
+                                x=["Energy (pJ)"],
+                                y=[energy["ann_energy_pj"]],
+                                name="ANN",
+                            ),
+                            go.Bar(
+                                x=["Energy (pJ)"],
+                                y=[energy["snn_energy_pj"]],
+                                name="SNN",
+                            ),
+                        ]
+                    ).update_layout(
+                        title="ANN vs. SNN Compute Energy",
+                        yaxis_title="Energy (pJ)",
+                        barmode="group",
+                    ),
+                    use_container_width=True,
+                )
+
+    st.markdown("### B. Memory Footprint & AER Bandwidth")
+    memory_controls, memory_results = st.columns([1, 2])
+    parsed_layer_sizes = layer_sizes or [128, 64, 10]
+    default_weights = sum(
+        input_size * output_size
+        for input_size, output_size in zip(
+            parsed_layer_sizes[:-1],
+            parsed_layer_sizes[1:],
+        )
+    )
+    default_neurons = sum(parsed_layer_sizes)
+    supported_bit_widths = [4, 6, 8, 16]
+    saved_num_bits = st.session_state.get("num_bits", 8)
+    default_num_bits = saved_num_bits if saved_num_bits in supported_bit_widths else 8
+
+    with memory_controls:
+        num_weights = st.number_input(
+            "Number of weights",
+            min_value=0,
+            value=default_weights,
+            step=1,
+        )
+        num_neurons = st.number_input(
+            "Number of neurons",
+            min_value=0,
+            value=default_neurons,
+            step=1,
+        )
+        num_bits = st.select_slider(
+            "Quantized bit-width",
+            options=supported_bit_widths,
+            value=default_num_bits,
+        )
+        use_manual_spike_shape = st.checkbox(
+            "Override spike train with manual shape and sparsity",
+            value=spike_train is None,
+        )
+        if use_manual_spike_shape:
+            manual_channels = st.number_input(
+                "Manual channel count (N)",
+                min_value=1,
+                max_value=128,
+                value=8,
+                step=1,
+            )
+            manual_time_steps = st.number_input(
+                "Manual time steps (T)",
+                min_value=1,
+                max_value=1000,
+                value=100,
+                step=1,
+            )
+            manual_sparsity = st.slider(
+                "Manual spike sparsity",
+                min_value=0.0,
+                max_value=1.0,
+                value=min(max(default_spike_rate, 0.0), 1.0),
+                step=0.01,
+            )
+
+    if use_manual_spike_shape:
+        manual_spike_count = int(
+            manual_channels * manual_time_steps * manual_sparsity
+        )
+        aer_spike_train = np.zeros(
+            (int(manual_channels), int(manual_time_steps)),
+            dtype=np.uint8,
+        )
+        aer_spike_train.flat[:manual_spike_count] = 1
+    elif spike_train is not None and np.asarray(spike_train).ndim == 2:
+        aer_spike_train = np.asarray(spike_train)
+    else:
+        aer_spike_train = np.zeros((8, 100), dtype=np.uint8)
+        st.info("No 2D spike train is available; using an empty 8-channel fallback.")
+
+    with memory_results:
+        try:
+            memory = estimate_memory_footprint(
+                num_weights=int(num_weights),
+                num_neurons=int(num_neurons),
+                num_bits=num_bits,
+            )
+        except NotImplementedError:
+            st.warning(
+                "`estimate_memory_footprint` in `core/hw_cost.py` still needs "
+                "to be completed."
+            )
+        else:
+            m1, m2 = st.columns(2)
+            m1.metric(
+                "Float32 Memory",
+                f"{memory['float32_total_kb']:.2f} KB",
+            )
+            m2.metric(
+                f"{num_bits}-bit Memory",
+                f"{memory['quantized_total_kb']:.2f} KB",
+            )
+            st.caption(
+                f"Weights: {memory['float32_weights_bits']:.0f} bits "
+                f"({memory['float32_weights_kb']:.2f} KB) float32 vs. "
+                f"{memory['quantized_weights_bits']:.0f} bits "
+                f"({memory['quantized_weights_kb']:.2f} KB) quantized. "
+                f"Membrane potentials: {memory['float32_membrane_bits']:.0f} bits "
+                f"({memory['float32_membrane_kb']:.2f} KB) float32 vs. "
+                f"{memory['quantized_membrane_bits']:.0f} bits "
+                f"({memory['quantized_membrane_kb']:.2f} KB) quantized."
+            )
+
+        try:
+            aer = estimate_aer_bandwidth(
+                spike_train=aer_spike_train,
+                time_steps=int(aer_spike_train.shape[1]),
+            )
+        except NotImplementedError:
+            st.warning(
+                "`estimate_aer_bandwidth` in `core/hw_cost.py` still needs "
+                "to be completed."
+            )
+        else:
+            b1, b2, b3 = st.columns(3)
+            b1.metric("Raw Binary", f"{aer['raw_binary_bits']:.0f} bits")
+            b2.metric("AER Stream", f"{aer['aer_bits']:.0f} bits")
+            b3.metric("Compression Ratio", f"{aer['compression_ratio']:.2f}x")
+            st.plotly_chart(
+                go.Figure(
+                    data=[
+                        go.Bar(
+                            x=["Encoded Size (bits)"],
+                            y=[aer["raw_binary_bits"]],
+                            name="Raw Binary",
+                        ),
+                        go.Bar(
+                            x=["Encoded Size (bits)"],
+                            y=[aer["aer_bits"]],
+                            name="AER",
+                        ),
+                    ]
+                ).update_layout(
+                    title="Raw Binary vs. AER Bandwidth",
+                    yaxis_title="Bits",
+                    barmode="group",
+                ),
+                use_container_width=True,
+            )
+            if aer["aer_bits"] < aer["raw_binary_bits"]:
+                st.success("AER saves bandwidth at the current spike sparsity.")
+            else:
+                st.info("AER does not save bandwidth at the current spike sparsity.")
+            st.metric("Break-Even Sparsity", f"{aer['break_even_sparsity']:.3f}")

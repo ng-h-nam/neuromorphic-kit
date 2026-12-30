@@ -1,6 +1,6 @@
 # Neuromorphic Kit — Theory & Implementation Guide
 
-*Spike Encoding $\rightarrow$ LIF Neuron Simulation $\rightarrow$ Fixed-Point Quantization*.
+*Spike Encoding $\rightarrow$ LIF Neuron Simulation $\rightarrow$ Fixed-Point Quantization $\rightarrow$ Hardware Cost Estimation*.
 
 ---
 
@@ -12,10 +12,11 @@ neuromorphic-kit/
 │   ├── __init__.py
 │   ├── encoder.py         # Tab 1: Signal -> Binary spike train (0/1)
 │   ├── lif.py             # Tab 2: Discrete-time LIF neuron simulation (float32)
-│   └── quantizer.py       # Tab 3: Symmetric fixed-point quantization & error analysis
+│   ├── quantizer.py       # Tab 3: Symmetric fixed-point quantization & error analysis
+│   └── hw_cost.py         # Tab 4: Compute energy, memory footprint & AER bandwidth
 ├── docs/
 │   └── THEORY_AND_GUIDE.md
-├── app.py                 # Streamlit UI (3 tabs connected via st.session_state)
+├── app.py                 # Streamlit UI (4 tabs connected via st.session_state)
 ├── requirements.txt
 └── README.md
 ```
@@ -23,7 +24,8 @@ neuromorphic-kit/
 **Luồng dữ liệu một chiều:**
 1. **Tab 1 (`encoder.py`)** tạo `spike_train` dạng mảng nhị phân `(num_channels, num_steps)` lưu vào `st.session_state`.
 2. **Tab 2 (`lif.py`)** gộp `spike_train` thành dòng điện 1D $I[t]$, mô phỏng điện thế màng $V_{\text{float}}[t]$ và xung đầu ra $S_{\text{float}}[t]$.
-3. **Tab 3 (`quantizer.py`)** chạy lại đúng `input_current` đó nhưng lượng tử hóa tham số và $V[t]$ xuống $N$-bit, sau đó so sánh sai số với bản `float32`.
+3. **Tab 3 (`quantizer.py`)** chạy lại đúng `input_current` đó nhưng lượng tử hóa tham số và $V[t]$ xuống $N$-bit, so sánh sai số với bản `float32`, đồng thời lưu `num_bits` vào `st.session_state`.
+4. **Tab 4 (`hw_cost.py`)** lấy `spike_train`, độ thưa xung (`sparsity` / `spike_rate`) và `num_bits` từ các tab trước để ước lượng năng lượng tính toán (ANN vs SNN), bộ nhớ lưu trữ và hiệu quả nén băng thông bằng AER.
 
 ---
 
@@ -85,3 +87,28 @@ Với độ rộng $N$ bit và biên cắt $[-\text{max\_abs}, +\text{max\_abs}]
 - **Voltage MSE:** $\frac{1}{T}\sum_{t=0}^{T-1}(V_{\text{float}}[t] - V_{\text{quant}}[t])^2$
 - **Spike Mismatch Rate:** Tỷ lệ số bước thời gian mà $S_{\text{float}}[t] \ne S_{\text{quant}}[t]$
 - **Memory Savings Ratio:** $\frac{32}{N}$ (so với chuẩn `float32`)
+
+---
+
+## 5. Hardware Cost Estimation (`core/hw_cost.py`)
+
+Tab này đánh giá chi phí phần cứng khi đưa mô hình SNN xuống chip/FPGA theo 3 khía cạnh chính của bài toán HW/SW Co-design: **năng lượng tính toán**, **dung lượng bộ nhớ** và **băng thông truyền xung**.
+
+### 5.1. Compute Energy: ANN MACs vs. SNN SOPs/ACs
+- **ANN (Multiply-Accumulate):** Với danh sách kích thước các lớp $[L_0, L_1, \dots, L_k]$:
+  $$\text{MACs} = \sum_{i=0}^{k-1} L_i \cdot L_{i+1}$$
+  $$E_{\text{ANN}} = \text{MACs} \cdot E_{\text{MAC}} \quad (\text{pJ})$$
+- **SNN (Synaptic Operations / Accumulate):** Nhờ tín hiệu dạng xung nhị phân `0/1`, phần cứng chỉ tốn phép cộng (AC) khi có xung `1`:
+  $$\text{SOPs} = \text{MACs} \cdot T \cdot r$$
+  $$E_{\text{SNN}} = \text{SOPs} \cdot E_{\text{AC}} \quad (\text{pJ})$$
+  Trong đó $T$ là số bước thời gian và $r$ là `spike_rate` (tỷ lệ neuron phát xung mỗi bước). Giá trị mặc định tham khảo: $E_{\text{MAC}} = 4.6\text{ pJ}$, $E_{\text{AC}} = 0.9\text{ pJ}$.
+- **Chỉ số đánh giá:**
+  - **Energy Savings Ratio:** $\frac{E_{\text{ANN}}}{E_{\text{SNN}}}$ (lớn hơn $1$ nghĩa là SNN tiết kiệm năng lượng hơn).
+  - **Break-even Spike Rate:** Ngưỡng tỷ lệ xung mà tại đó $E_{\text{SNN}} = E_{\text{ANN}}$:
+    $$r_{\text{be}} = \frac{E_{\text{MAC}}}{T \cdot E_{\text{AC}}}$$
+    Nếu $r > r_{\text{be}}$, SNN chạy quá dày hoặc quá nhiều bước thời gian sẽ tốn điện hơn ANN.
+
+### 5.2. Memory Footprint (Float32 vs. Quantized)
+So sánh bộ nhớ cần thiết để lưu **trọng số (`num_weights`)** và **điện thế màng (`num_neurons`)** giữa chuẩn `float32` (32 bit/giá trị) và chuẩn lượng tử hóa (`num_bits` bit/giá trị):
+- `bits = count * width`
+- Quy đổi
